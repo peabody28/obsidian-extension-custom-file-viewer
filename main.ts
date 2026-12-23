@@ -1,18 +1,22 @@
-import { App, Plugin, PluginSettingTab, Setting, TFile, Notice, TextComponent, ButtonComponent } from "obsidian";
+import { App, Plugin, PluginSettingTab, Setting, Notice, TextComponent, ButtonComponent } from "obsidian";
 import { execFile } from "child_process";
 import * as path from "path";
 
 interface CustomFileViewerSettings {
   appMap: Record<string, string>;
   defaultApp: string;
+  blockNonIgnoredFiles: boolean;
+  settingsVersion: number;
   ignoredExtensions: string[];
 }
 
 const DEFAULT_SETTINGS: CustomFileViewerSettings = {
   appMap: {},
   defaultApp: "",
+  blockNonIgnoredFiles: true,
+  settingsVersion: 2,
   ignoredExtensions: [
-    "md", "canvas", "pdf",
+    "md", "canvas", "pdf", "base",
     "png", "jpg", "jpeg", "gif", "bmp", "svg", "webp",
     "mp4", "mov", "avi", "mkv", "webm"
   ]
@@ -26,29 +30,39 @@ export default class CustomFileViewerPlugin extends Plugin {
     this.addSettingTab(new CustomFileViewerSettingTab(this.app, this));
 
     this.registerDomEvent(document, "click", async (evt: MouseEvent) => {
-		const target = evt.target as HTMLElement;
-		const fileItem = target.closest('.nav-file');
-		const filePath = fileItem?.querySelector('.nav-file-title')?.getAttr("data-path");
-		const extension = filePath ? path.extname(filePath)?.substring(1) : null;
+      const target = evt.target as Element | null;
+      const fileItem = target?.closest?.(".nav-file");
+      const filePath = fileItem?.querySelector(".nav-file-title")?.getAttr("data-path");
+      if (!filePath) return;
 
-		if (extension && !this.settings.ignoredExtensions.includes(extension)) 
-		{
-		  const appPath = this.settings.appMap[extension] || this.settings.defaultApp;
-			if (!appPath) return;
+      const extension = path.extname(filePath).substring(1);
+      const isIgnored = this.settings.ignoredExtensions.some(
+        ignored => ignored.toLowerCase() === extension.toLowerCase()
+      );
+      if (isIgnored) return;
 
-			evt.preventDefault();
-			evt.stopImmediatePropagation();
+      if (this.settings.blockNonIgnoredFiles) {
+        evt.preventDefault();
+        evt.stopImmediatePropagation();
+        return;
+      }
 
-			const vaultPath = (this.app.vault.adapter as any).getBasePath?.() || (this.app.vault.adapter as any).basePath;
-			const fullPath = path.join(vaultPath, filePath!);
+      // Preserve the previous behavior for files without an extension or app.
+      if (!extension) return;
+      const appPath = this.settings.appMap[extension] || this.settings.defaultApp;
+      if (!appPath) return;
 
-			execFile(appPath, [fullPath], (err) => {
-				if (err) {
-				  new Notice(`Failed to open ${filePath}: ${err.message}`);
-				}
-			});
-		}
+      evt.preventDefault();
+      evt.stopImmediatePropagation();
 
+      const vaultPath = (this.app.vault.adapter as any).getBasePath?.() || (this.app.vault.adapter as any).basePath;
+      const fullPath = path.join(vaultPath, filePath);
+
+      execFile(appPath, [fullPath], (err) => {
+        if (err) {
+          new Notice(`Failed to open ${filePath}: ${err.message}`);
+        }
+      });
     }, true);
   }
 
@@ -57,7 +71,31 @@ export default class CustomFileViewerPlugin extends Plugin {
   }
 
   async loadSettings() {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    const saved = await this.loadData() as Partial<CustomFileViewerSettings> | null;
+    this.settings = {
+      ...DEFAULT_SETTINGS,
+      ...saved,
+      appMap: { ...saved?.appMap },
+      ignoredExtensions: [...(saved?.ignoredExtensions ?? DEFAULT_SETTINGS.ignoredExtensions)]
+    };
+
+    const savedVersion = saved?.settingsVersion ?? 0;
+    if (saved && savedVersion < DEFAULT_SETTINGS.settingsVersion) {
+      // Version 1 added Bases support without discarding custom ignored extensions.
+      if (savedVersion < 1 && !this.settings.ignoredExtensions.some(ext => ext.toLowerCase() === "base")) {
+        this.settings.ignoredExtensions.push("base");
+      }
+
+      // Version 2 changes the requested default to enabled. Existing version 1
+      // installations are migrated to the new default once; users may then
+      // disable it explicitly and the choice will be preserved.
+      if (savedVersion < 2) {
+        this.settings.blockNonIgnoredFiles = true;
+      }
+
+      this.settings.settingsVersion = DEFAULT_SETTINGS.settingsVersion;
+      await this.saveSettings();
+    }
   }
 
   async saveSettings() {
@@ -88,6 +126,16 @@ class CustomFileViewerSettingTab extends PluginSettingTab {
             this.plugin.settings.defaultApp = value;
             await this.plugin.saveSettings();
           }));
+
+    new Setting(containerEl)
+      .setName("Block opening non-ignored files")
+      .setDesc("Prevent files outside Ignored extensions from opening in Obsidian or an external application.")
+      .addToggle(toggle => toggle
+        .setValue(this.plugin.settings.blockNonIgnoredFiles)
+        .onChange(async value => {
+          this.plugin.settings.blockNonIgnoredFiles = value;
+          await this.plugin.saveSettings();
+        }));
 
     new Setting(containerEl).setName('Extension to application mapping').setHeading();
 

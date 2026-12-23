@@ -4,11 +4,11 @@ A plugin for [Obsidian](https://obsidian.md) that allows you to open non-markdow
 
 ## Features
 
-- Automatically opens files (e.g., `.py`, `.sh`, `.yaml`, etc.) with the application you specify.
+- Opens files (e.g., `.py`, `.sh`, `.yaml`) with the application you specify when blocking is disabled.
 - Configurable mapping of file extensions to application paths.
 - Separate default app for all unmapped extensions.
-- Optional ignore list for specific file types (e.g., `.md`, images, video).
-- Seamless integration into the Obsidian file explorer — just click a file, and it opens in your external app.
+- Configurable ignored extensions for file types handled by Obsidian, including `.base` by default.
+- An optional **Block opening non-ignored files** setting, enabled by default, prevents file-explorer clicks from opening non-ignored files. Turn it off to use application mappings and the default application. Existing settings gain `base` once and retain their custom ignored extensions. Older settings also enable blocking once during migration.
 
 ## Installation
 
@@ -24,4 +24,5 @@ If you're modifying the source:
 ```bash
 npm install
 npm run build
+npm test
 ```
